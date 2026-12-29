@@ -108,7 +108,7 @@ header button{width:34px}
 }
 footer,footer *{touch-action:none}
 footer button>*{pointer-events:none}
-footer svg,#stick,.touchHint{display:none}
+footer svg,#stick,.moves .touchHint{display:none}
 dialog{ -webkit-user-select:text;user-select:text }
 @media(pointer:coarse),(max-width:660px){
   footer{
@@ -473,7 +473,7 @@ dialog.travelling>:not(#places):not(#close){display:none!important}
 </div>
 <dialog aria-labelledby="guideTitle">
   <button id="close" aria-label="关闭" title="关闭 (Esc / ?)">×</button>
-  <h1 id="guideTitle"><span id="placeName">柳桥浅湾</span> <small id="gameVersion">v0.4.0</small></h1>
+  <h1 id="guideTitle"><span id="placeName">柳桥浅湾</span> <small id="gameVersion">v0.4.1</small></h1>
   <section id="places" hidden>
     <h1 id="placeTitle">切换地点</h1>
     <div class="destinations">
@@ -500,6 +500,7 @@ dialog.travelling>:not(#places):not(#close){display:none!important}
       <dt data-face="x"><kbd>X</kbd></dt><dd>长按排泄</dd>
       <dt><kbd>S</kbd> + <kbd>A</kbd> / <kbd>D</kbd></dt><dd><span class="keyboardHint">蹲下理羽</span><span class="touchHint">按住蹲下，斜滑到单翼理羽</span></dd>
       <dt><kbd>S</kbd> + <kbd>A</kbd> + <kbd>D</kbd></dt><dd><span class="touchHint">蹲下滑向双翼，</span>浅水洗澡</dd>
+      <dt class="touchHint">双指开合</dt><dd class="touchHint">缩放，双击空白处复位</dd>
     </dl>
     <dl class="shortcuts">
       <div><dt>L</dt><dd>切换地点</dd></div>
@@ -536,6 +537,9 @@ dialog.travelling>:not(#places):not(#close){display:none!important}
   </details>
   </section>
   <section id="updates" hidden>
+    <h2>近看夜鹭，远看水岸</h2>
+    <p class="releaseDate">v0.4.1　·　2026 年 12 月 29 日</p>
+    <p>在游戏画面上双指张开拉近，捏合拉远。双击空白处恢复默认视角。按在摇杆或动作键上的手指不会触发缩放。</p>
     <h2>去南京，沿秦淮河飞一程</h2>
     <p class="releaseDate">v0.4.0　·　2026 年 12 月 29 日</p>
     <p>按 L 或点右上角的地图，在北京「柳桥浅湾」和南京「秦淮苇汀」之间切换。去空木船上歇歇脚，看看雷雨后的沙洲，傍晚到苇丛边找萤火虫。</p>
@@ -23663,6 +23667,14 @@ window.makeRiverCrabs=function(scene,p){
 
     const focus=river?V(p.x,p.bodyY,p.z-.77):V(0,0,-5.96);
     let width=river?12:20,aspect=1,manual=1,night=1-p.clock.daylight,strike=false;
+    let defaultWidth=width,touchEase=0;
+    const limitWidth=w=>clamp(w,2.18,22);
+    function touchZoom(ratio){
+      // Use the visible range as the starting point so reversing a pinch at
+      // the far limit takes effect immediately, even high above the water.
+      manual=ratio===undefined?1:clamp(limitWidth(limitWidth(defaultWidth*manual)*ratio)/defaultWidth,.34,3.36);
+      touchEase=.32;
+    }
     const fog=new T.FogExp2(0x617f8a,.002);
     scene.fog=fog;
 
@@ -23756,14 +23768,16 @@ window.makeRiverCrabs=function(scene,p){
       const extentX=abs(dx)+.45;
       const extentY=(1.92+.45*person.stand-p.bodyY)*cos(angle)-(dz+.77)*sin(angle);
       const overview=river?5.45*(1-smooth((t-river.entered)/4)):0;
-      const regular=(span*(1-intro)+20*intro+overview)*manual;
+      defaultWidth=span*(1-intro)+20*intro+overview;
+      const regular=defaultWidth*manual;
       const need=max(extentX*1.67,extentY*aspect*1.78)/wFactor;
-      const targetW=clamp(regular+together*clamp(need-regular,0,1.75),2.18,22);
+      const targetW=limitWidth(regular+together*clamp(need-regular,0,1.75));
       if(p.intro<=dt+.0001){
         width=targetW;
         focus.set(0,0,-5.96);
       }
-      width=approach(width,targetW,dt*2.4);
+      width=approach(width,targetW,dt*(touchEase>0?16:2.4));
+      touchEase=max(0,touchEase-dt);
       cam.right=width*wFactor/2;cam.left=-cam.right;cam.top=cam.right/aspect;cam.bottom=-cam.top;
       cam.updateProjectionMatrix();
       const lead=1-intro;
@@ -23857,7 +23871,7 @@ window.makeRiverCrabs=function(scene,p){
       renderer.resetState();
       renderer.dispose();
     }
-    return {draw,resize,screen,onEvent,dispose,detail,stats:renderer.info.render,zoom(delta){
+    return {draw,resize,screen,onEvent,dispose,detail,touchZoom,stats:renderer.info.render,zoom(delta){
       if(delta>0&&width>=21.99)return;
       manual=clamp(manual*Math.exp(delta*1.65),.34,3.36);
     }};
@@ -24108,9 +24122,57 @@ window.setupGuide=function(guide,audio){
   const bar=document.querySelector('footer');
   for(const type of ['contextmenu','selectstart','dragstart'])bar.addEventListener(type,e=>e.preventDefault());
 
+  // Touch.target stays where the finger landed. A thumb sliding off a button
+  // must never become half of a pinch. Leave one-finger pans to Safari.
+  function bindCamera(canvas,guide,zoom){
+    let span=0,tap=null,lastTap=null;
+    const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+    const spread=touches=>Math.max(24,distance(touches[0],touches[1]));
+    function clear(){span=0;tap=lastTap=null}
+    window.addEventListener('touchstart',e=>{
+      if(e.target!==canvas)clear();
+    },{capture:true,passive:true});
+    canvas.addEventListener('touchstart',e=>{
+      const fingers=e.touches;
+      if(guide.open||fingers.length>2||e.targetTouches.length!==fingers.length)return clear();
+      if(fingers.length===1){
+        const {clientX,clientY}=fingers[0];
+        tap={clientX,clientY,time:e.timeStamp};
+        return;
+      }
+      clear();
+      span=spread(fingers);
+      if(e.cancelable)e.preventDefault();
+    },{passive:false});
+    canvas.addEventListener('touchmove',e=>{
+      if(span&&e.touches.length===2){
+        if(e.cancelable)e.preventDefault();
+        const next=spread(e.touches);
+        if(Math.abs(next-span)>=2){
+          zoom(span/next);
+          span=next;
+        }
+      }else if(tap&&distance(tap,e.touches[0])>12)clear();
+    },{passive:false});
+    canvas.addEventListener('touchend',e=>{
+      if(!tap||e.touches.length||e.timeStamp-tap.time>280||distance(tap,e.changedTouches[0])>12)return clear();
+      if(lastTap&&tap.time-lastTap.time<320&&distance(tap,lastTap)<32){
+        if(e.cancelable)e.preventDefault();
+        clear();
+        zoom();
+      }else{
+        lastTap={...tap,time:e.timeStamp};
+        tap=null;
+      }
+    },{passive:false});
+    canvas.addEventListener('touchcancel',clear);
+    return clear;
+  }
+
   // Buttons keep their original pointer capture. A slide changes only the
   // keys owned by that finger, even while a second finger steers.
-  window.bindHeronTouch=({p,guide,unlock,change})=>{
+  window.bindHeronTouch=({p,guide,unlock,change,canvas,zoom})=>{
+    const clearCamera=bindCamera(canvas,guide,zoom);
     const stick=document.getElementById('stick'),knob=stick.querySelector('.knob');
     const squat=bar.querySelector('[data-key="s"]'),flap=document.getElementById('flap');
     let steer=null,slide=null;
@@ -24186,6 +24248,7 @@ window.setupGuide=function(guide,audio){
       }
     }
     function reset(){
+      clearCamera();
       if(steer)end(steer.id);
       if(slide)end(slide.id);
     }
@@ -24419,7 +24482,8 @@ window.setupClimate=function(p,audio){
     change(id,list);
     if(isPointer(id))touch.start(id,list);
   }
-  const touch=bindHeronTouch({p,guide,unlock:()=>audio.unlock(),change});
+  const touch=bindHeronTouch({p,guide,unlock:()=>audio.unlock(),change,canvas,
+    zoom:ratio=>view.touchZoom(ratio)});
   function change(id,list,cancelled=false){
     const held=inputs.get(id)||[];
     if(list.length)inputs.set(id,list);
