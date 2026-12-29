@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <title>夜鹭模拟器 · 柳桥浅湾</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="柳桥浅湾">
 <style>
 * {box-sizing:border-box}
 body {margin:0;background:#539882;overflow:hidden;color:#fff8e6;user-select:none;font:15px/1.5 "Microsoft YaHei","PingFang SC",sans-serif;touch-action:none}
@@ -161,6 +164,32 @@ dialog{ -webkit-user-select:text;user-select:text }
   footer .stocked #stock{background:#ffcf78;color:#2d4436}
   footer #watch.active,footer #poop.active{background:linear-gradient(to top,#ffbd60 var(--hold,0%),#fff0b8 var(--hold,0%))}
   header{top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));gap:7px}
+}
+/* Safari retracts its bars on a real document pan. Only the scenery passes
+   that gesture through. The game and both thumb controls remain fixed. */
+#swipeHint{display:none}
+.iphoneSafari #pond{width:100%;height:var(--phone-height,100dvh);object-fit:cover;object-position:left bottom}
+.iphoneSafari dialog{max-height:calc(var(--phone-height) * .93)}
+@media (orientation:landscape) and (display-mode:browser){
+  html.iphoneSafari{scrollbar-width:none}
+  html.iphoneSafari::-webkit-scrollbar{display:none}
+  .iphoneSafari body{
+    overflow:visible;touch-action:pan-y;
+    min-height:calc(100vh + 240px);min-height:calc(max(100lvh,var(--phone-height)) + 240px)
+  }
+  .iphoneSafari #pond{touch-action:pan-y}
+  .iphoneSafari footer{
+    --pad:clamp(44px,min(13.6vw,calc(var(--phone-height) * .153)),60px);
+    --diameter:clamp(112px,min(36vw,calc(var(--phone-height) * .36)),150px);
+    bottom:max(calc(env(safe-area-inset-bottom) + 8px),min(calc(var(--phone-height) * .05),40px))
+  }
+  .iphoneSafari #climatePanel{max-height:calc(var(--phone-height) - 78px)}
+  .iphoneSafari #swipeHint{
+    display:block;position:fixed;pointer-events:none;white-space:nowrap;
+    top:max(10px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));
+    padding:0 12px;line-height:34px;font-size:13px;color:#fff9e5;
+    background:#193733c9;border-radius:20px
+  }
 }
 @media(max-width:310px){footer{--pad:40px;--diameter:102px;--inset:8px;gap:4px}}
 #light {width:auto;gap:6px;padding-inline:10px;color:#ffe6a1}
@@ -329,6 +358,7 @@ dialog button:focus-visible{outline-color:#c78434}
   </div>
 </aside>
 <div id="hud">
+  <div id="swipeHint" hidden>↑ 在湖面上滑，收起工具栏</div>
   <header>
     <div class="badge" role="group" aria-label="这次叼到的鱼">
       <svg viewBox="0 0 26 20" aria-hidden="true"><path d="M1 10Q8-1 19 8L24 4V16L19 12Q8 21 1 10Z" fill="#ffc573"/><circle cx="7" cy="9" r="1.6" fill="#344840"/></svg>
@@ -400,7 +430,7 @@ dialog button:focus-visible{outline-color:#c78434}
 </div>
 <dialog aria-labelledby="guideTitle">
   <button id="close" aria-label="关闭" title="关闭 (Esc / ?)">×</button>
-  <h1 id="guideTitle">柳桥浅湾 <small id="gameVersion">v0.3.0</small></h1>
+  <h1 id="guideTitle">柳桥浅湾 <small id="gameVersion">v0.3.1</small></h1>
   <div id="guideTabs">
     <button id="rulesTab" aria-pressed="true" aria-controls="rules">操作</button>
     <button id="birdsTab" aria-pressed="false" aria-controls="birds">访鸟录 <span>18</span></button>
@@ -450,6 +480,9 @@ dialog button:focus-visible{outline-color:#c78434}
   </details>
   </section>
   <section id="updates" hidden>
+    <h2>横屏多看一点湖面</h2>
+    <p class="releaseDate">v0.3.1　·　2026 年 12 月 29 日</p>
+    <p>iPhone 的 Safari 里，横屏后在画面中央向上滑，试试收起工具栏。也可以从网址旁的页面菜单选「隐藏工具栏」。左右两侧照常拍翅、推摇杆。</p>
     <h2>双拇指飞行，去北湖看看</h2>
     <p class="releaseDate">v0.3.0　·　2026 年 12 月 28 日</p>
     <h3>右手掌舵，左手拍翅</h3>
@@ -16678,10 +16711,26 @@ window.makeFamilyArt=function(scene){
     const fog=new T.FogExp2(0x617f8a,.002);
     scene.fog=fog;
 
+    // Resizing a live WebGL surface can leave WebKit presenting an empty
+    // texture after rotation. Keep one capped buffer for either orientation.
+    // Only render the rectangle visible through CSS cover, anchored bottom left.
+    const phone=document.documentElement.classList.contains('iphoneSafari');
+    let pixelScale=1;
+    if(phone){
+      const side=min(1280,Math.round(max(window.screen.width,window.screen.height)*min(1.5,devicePixelRatio)));
+      renderer.setSize(side,side,false);
+    }
     function resize(){
-      aspect=canvas.clientWidth/canvas.clientHeight;
-      renderer.setPixelRatio(min(devicePixelRatio,1.65,2300/canvas.clientWidth));
-      renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      aspect=w/h;
+      if(phone){
+        pixelScale=canvas.width/max(w,h);
+        renderer.setViewport(0,0,Math.ceil(w*pixelScale),Math.ceil(h*pixelScale));
+      }else{
+        pixelScale=min(devicePixelRatio,1.65,2300/w);
+        renderer.setPixelRatio(pixelScale);
+        renderer.setSize(w,h,false);
+      }
     }
     resize();
     const aim=V(),proj=V();
@@ -16815,7 +16864,7 @@ window.makeFamilyArt=function(scene){
       feet.value=p.bodyY;
       const woodland=Pool.smooth(max(abs(p.x)-12,-p.z-15,p.z-10)/4);
       const radius=(.83+woodland*(.35+.3*p.flight))/(width*wFactor);
-      mask.value.set(at.x,canvas.clientHeight-at.y,canvas.clientWidth*radius).multiplyScalar(renderer.getPixelRatio());
+      mask.value.set(at.x,canvas.clientHeight-at.y,canvas.clientWidth*radius).multiplyScalar(pixelScale);
       bridgeMat.opacity=approach(bridgeMat.opacity,obstruction?.083:1,dt*9);
       bridgeMat.depthWrite=true;
       for(const tree of cover){
@@ -17257,6 +17306,22 @@ window.setupClimate=function(p,audio){
   'use strict';
   const $=id=>document.getElementById(id);
   const guide=document.querySelector('dialog'),audio=new PondAudio();
+  const canvas=$('pond');
+  const iphoneSafari=/iPhone|iPod/.test(navigator.userAgent)&&/Version\/.*Safari\//.test(navigator.userAgent)
+    &&!navigator.standalone&&matchMedia('(display-mode: browser)').matches;
+  const viewport=window.visualViewport,root=document.documentElement;
+  function fitPhone(){
+    // WebKit can retain the old dvh when only the toolbar height changes.
+    const h=Math.round(Math.min(viewport?.height||innerHeight,innerHeight));
+    if(h>0)root.style.setProperty('--phone-height',h+'px');
+  }
+  if(iphoneSafari){
+    root.classList.add('iphoneSafari');
+    fitPhone();
+    viewport?.addEventListener('resize',fitPhone);
+    addEventListener('resize',fitPhone);
+    addEventListener('pageshow',fitPhone);
+  }
   let view;
   const p=new Pool.Flight((name,drop)=>{
     $('count').textContent=p.caught;
@@ -17292,7 +17357,7 @@ window.setupClimate=function(p,audio){
   p.voice.onNote=(clip,gain)=>audio.playCall(heronClips[clip],gain);
   p.voice.onStop=()=>audio.stopCall();
   p.night=false;
-  try{view=makeView($('pond'),p);}
+  try{view=makeView(canvas,p);}
   catch(error){
     $('loading').textContent='3D 场景加载失败，请使用开启了硬件加速的浏览器。';
     throw error;
@@ -17408,7 +17473,34 @@ window.setupClimate=function(p,audio){
       return true;
     }
   });
-  addEventListener('resize',()=>{clearTouches();view.resize()});
+  // A Safari toolbar transition changes only the available height. Do not
+  // interrupt a held wing or stick. Rotation still releases both thumbs.
+  let width=canvas.clientWidth,height=canvas.clientHeight,hinted=false,resizePending=false;
+  const hint=$('swipeHint');
+  function hideHint(){hint.hidden=true}
+  function checkHint(){
+    if(!iphoneSafari)return;
+    const lostHeight=Math.min(screen.width,screen.height)-height;
+    if(width<640||height>=width||lostHeight<48||scrollY>0)return hideHint();
+    if(hinted||guide.open||!$('perf').hidden)return;
+    hinted=true;hint.hidden=false;
+    addEventListener('scroll',hideHint,{once:true,passive:true});
+    setTimeout(hideHint,5200);
+  }
+  function resize(){
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if(!w||!h||(w===width&&h===height))return;
+    if(!iphoneSafari||w!==width||(w>h)!==(width>height))clearTouches();
+    width=w;height=h;
+    // Coalesce changes from the toolbar animation before the next draw.
+    if(iphoneSafari)resizePending=true;
+    else view.resize();
+    checkHint();
+  }
+  checkHint();
+  addEventListener('resize',resize);
+  // Safari may finish updating 100dvh after the window resize event.
+  if(iphoneSafari&&window.ResizeObserver)new ResizeObserver(resize).observe(canvas);
   document.addEventListener('visibilitychange',()=>{meter.pause();audio.setHidden(document.hidden);last=performance.now()});
   function place(el,pos){
     el.style.left=pos.x+'px';el.style.top=pos.y+'px';
@@ -17442,6 +17534,13 @@ window.setupClimate=function(p,audio){
   let last=performance.now();
   function render(now){
     let dt=Math.min(.105,Math.max(0,(now-last)/1000));last=now;
+    // A native modal can defer the resize event as Safari brings its bars back.
+    if(iphoneSafari&&guide.open&&innerHeight<height)fitPhone();
+    if(resizePending&&!document.hidden){
+      resizePending=false;
+      view.resize();
+      if(guide.open)view.draw(0);
+    }
     if(!guide.open&&!document.hidden){
       for(let remain=dt;remain>0;remain-=1/90)p.step(Math.min(remain,1/90));
       view.draw(dt);ui();climate.update();audio.updatePositions();$('loading').hidden=true;
